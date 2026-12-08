@@ -12,11 +12,20 @@ from ..flows import DEFAULT_REGIS_VOUCHER_TYPE_IDS, generate_random_password
 from ..menu.order_addr import _ensure_address, _setup_clean_device_for_account
 from ..menu.ui import _email_to_session_name
 from ..storage import SessionStore
-from .api import ChatState, TgApi, esc, is_proxy_error, mask_user_error
+from .api import ChatState, FlowPurgedError, TgApi, esc, is_proxy_error, mask_user_error
 from .menus import show_account_detail
 
 
+_WORKER_CTX = threading.local()
+
+
+def _assert_worker_active(st: ChatState) -> None:
+    if getattr(_WORKER_CTX, "st", None) is st and getattr(_WORKER_CTX, "gen", st.session_gen) != st.session_gen:
+        raise FlowPurgedError()
+
+
 def _panel(api: TgApi, st: ChatState, text: str, buttons: Optional[list[list[tuple[str, str]]]] = None) -> int:
+    _assert_worker_active(st)
     pid = int(st.temp.get("panel_msg_id") or 0)
     pid = api.edit(st.chat_id, pid, text, buttons) if pid > 0 else api.send(st.chat_id, text, buttons)
     st.temp["panel_msg_id"] = pid
@@ -31,11 +40,15 @@ def _wait_for_choice(
     buttons: list[list[tuple[str, str]]],
     msg_id: int = 0,
 ) -> Any:
+    _assert_worker_active(st)
     ev = st.begin_wait(kind)
     if msg_id > 0:
         st.temp["panel_msg_id"] = msg_id
     _panel(api, st, text, buttons)
     ev.wait()
+    if st.wait_result == "__PURGE__":
+        raise FlowPurgedError()
+    _assert_worker_active(st)
     if st.wait_result == "__CANCEL__":
         raise FlowStepError("Dibatalkan oleh pengguna.")
     return st.wait_result
@@ -71,34 +84,43 @@ def start_worker(api: TgApi, store: SessionStore, st: ChatState, fn, *args: Any)
         api.send(st.chat_id, "⏳ Masih ada proses berjalan. Selesaikan atau klik Batal dulu.")
         return
     st.busy = True
+    my_gen = st.session_gen
     db_path = store.db_path
 
     def _run() -> None:
+        _WORKER_CTX.st = st
+        _WORKER_CTX.gen = my_gen
         w_store = SessionStore(db_path)
         try:
             fn(api, w_store, st, *args)
+        except FlowPurgedError:
+            pass
         except ChallengeBlockedError as err:
-            print(f"[TG-CHALLENGE] chat={st.chat_id}: {err}", flush=True)
-            btns = [[("⬅️ Kembali ke Akun", "act:detail"), ("🏠 Home", "menu:home")]] if st.temp.get("in_account_menu") and st.active_sess else [[("🏠 Home", "menu:home")]]
-            try:
-                _panel(api, st, "🛑 Verifikasi keamanan diperlukan. Silakan coba lagi beberapa saat.", btns)
-            except Exception:
-                pass
+            if st.session_gen == my_gen:
+                print(f"[TG-CHALLENGE] chat={st.chat_id}: {err}", flush=True)
+                btns = [[("⬅️ Kembali ke Akun", "act:detail"), ("🏠 Home", "menu:home")]] if st.temp.get("in_account_menu") and st.active_sess else [[("🏠 Home", "menu:home")]]
+                try:
+                    _panel(api, st, "🛑 Verifikasi keamanan diperlukan. Silakan coba lagi beberapa saat.", btns)
+                except Exception:
+                    pass
         except Exception as exc:
-            print(f"[TG-ERR] chat={st.chat_id}: {exc}", flush=True)
-            btns = [[("⬅️ Kembali ke Akun", "act:detail"), ("🏠 Home", "menu:home")]] if st.temp.get("in_account_menu") and st.active_sess else [[("🏠 Home", "menu:home")]]
-            if is_proxy_error(exc):
-                btns.insert(0, [("🌐 Pasang Proxy Sendiri", "set:proxy")])
-            try:
-                _panel(api, st, mask_user_error(exc), btns)
-            except Exception:
-                pass
+            if st.session_gen == my_gen:
+                print(f"[TG-ERR] chat={st.chat_id}: {exc}", flush=True)
+                btns = [[("⬅️ Kembali ke Akun", "act:detail"), ("🏠 Home", "menu:home")]] if st.temp.get("in_account_menu") and st.active_sess else [[("🏠 Home", "menu:home")]]
+                if is_proxy_error(exc):
+                    btns.insert(0, [("🌐 Pasang Proxy Sendiri", "set:proxy")])
+                try:
+                    _panel(api, st, mask_user_error(exc), btns)
+                except Exception:
+                    pass
         finally:
+            _WORKER_CTX.st = None
             w_store.conn.close()
-            st.busy = False
-            st.awaiting_text = ""
-            st.wait_event = None
-            st.wait_kind = ""
+            if st.session_gen == my_gen:
+                st.busy = False
+                st.awaiting_text = ""
+                st.wait_event = None
+                st.wait_kind = ""
 
     threading.Thread(target=_run, daemon=True).start()
 

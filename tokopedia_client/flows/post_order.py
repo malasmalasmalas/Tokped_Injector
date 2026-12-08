@@ -244,6 +244,132 @@ def build_order_list_payload(tab: int = 0, page_size: int = 10, scene: str = "")
     return json.dumps(payload, separators=(",", ":"))
 
 
+def _join_elements_text(content: Any) -> str:
+    """Concatenate rich-text element strings from Tokopedia BFF view_data nodes."""
+    if isinstance(content, list):
+        return "".join(_join_elements_text(x) for x in content if x is not None).strip()
+    if not isinstance(content, dict):
+        return str(content or "").strip()
+    elems = content.get("elements")
+    if isinstance(elems, list):
+        parts = [str(el.get("text") or "") for el in elems if isinstance(el, dict) and el.get("text") is not None]
+        return "".join(parts).strip()
+    return str(content.get("text") or "").strip()
+
+
+def _clean_order_status(raw: Any, has_unpaid: bool = False) -> str:
+    val = str(raw or "").strip()
+    if not val or val.startswith("SEA_") or (val.isupper() and val.count("_") >= 2):
+        return "Menunggu Pembayaran" if has_unpaid else "-"
+    return val
+
+
+def _extract_sku_items(sku_cards: Any) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    if not isinstance(sku_cards, list):
+        return out
+    for sc in sku_cards:
+        if not isinstance(sc, dict):
+            continue
+        sku_info = sc.get("sku_info") or {}
+        name = str(sku_info.get("name") or sku_info.get("title") or "").strip()
+        variant = str(sku_info.get("sale_props_str") or sku_info.get("sku_desc") or "").strip()
+        qty = str(((sc.get("quantity_info") or {}).get("quantity_desc")) or "").strip()
+        price = str((((sc.get("price_info") or {}).get("sku_price") or {}).get("price_format_text")) or "").strip()
+        if name or price or qty:
+            out.append({"name": name or "-", "variant": variant, "qty": qty, "price": price})
+    return out
+
+
+def build_order_detail_payload(main_order_id: str) -> str:
+    """Build POST /api/v1/trade/bff/order_detail/get payload."""
+    return json.dumps(
+        {
+            "fe_version": "2",
+            "main_order_id": str(main_order_id),
+            "request_type": "init_data",
+        },
+        separators=(",", ":"),
+    )
+
+
+def parse_order_detail_response(response: str | dict[str, Any]) -> dict[str, Any]:
+    """Extract full SKUs, status, shop, shipping summary, and bill breakdown from order_detail/get."""
+    obj = json.loads(response) if isinstance(response, str) else (response or {})
+    if obj.get("code") not in (None, 0):
+        raise ValueError(f"[order-detail] API error code={obj.get('code')}: {obj.get('message') or ''}")
+    cards = (obj.get("data") or {}).get("data") or []
+    detail: dict[str, Any] = {
+        "order_id": "",
+        "status": "",
+        "shop_name": "",
+        "created_at": "",
+        "auto_cancel": "",
+        "items": [],
+        "bill_items": [],
+        "total_title": "",
+        "total_price": "",
+        "payment_method": "",
+        "shipping": "",
+    }
+    for item in cards:
+        if not isinstance(item, dict):
+            continue
+        ctype = str((item.get("features") or {}).get("type") or "")
+        view = (item.get("render_data") or {}).get("view_data") or {}
+        if "ORDER_STATUS_DESC" in ctype:
+            detail["status"] = _clean_order_status(view.get("title"))
+        elif "ORDER_META_INFO" in ctype:
+            oid = str(((view.get("order_info") or {}).get("main_order_id")) or "").strip()
+            if oid:
+                detail["order_id"] = oid
+            for mi in view.get("info_items") or []:
+                if not isinstance(mi, dict):
+                    continue
+                k = str(mi.get("title") or "").strip().lower()
+                val = " ".join(
+                    _join_elements_text(ci.get("content"))
+                    for ci in (mi.get("content_infos") or [])
+                    if isinstance(ci, dict)
+                ).strip()
+                if not val:
+                    continue
+                if "pembelian" in k or "tanggal" in k:
+                    detail["created_at"] = val
+                elif "batal" in k:
+                    detail["auto_cancel"] = val
+        elif "SHOP_ORDER_CARD" in ctype:
+            detail["shop_name"] = str(((view.get("shop_info") or {}).get("shop_name")) or "").strip()
+            skus = _extract_sku_items(view.get("sku_card_infos"))
+            if skus:
+                detail["items"] = skus
+        elif "LOGISTICS_CARD" in ctype:
+            for si in view.get("sub_items") or []:
+                if not isinstance(si, dict):
+                    continue
+                if str(si.get("title") or "").strip().lower() == "pengiriman":
+                    raw_lines = [ln.strip() for ln in _join_elements_text(si.get("content")).splitlines() if ln.strip()]
+                    if raw_lines:
+                        detail["shipping"] = " | ".join(raw_lines[:2])
+                    break
+        elif "ORDER_BILL_INFO" in ctype:
+            bill_rows: list[dict[str, str]] = []
+            for bi in view.get("info_items") or []:
+                if not isinstance(bi, dict):
+                    continue
+                label = str(bi.get("title") or "").strip()
+                val = str(bi.get("content") or "").strip()
+                if label or val:
+                    bill_rows.append({"label": label or "-", "value": val or "-"})
+            detail["bill_items"] = bill_rows
+            total_info = view.get("total_info") or {}
+            detail["total_title"] = str(total_info.get("title") or "Total belanja").strip()
+            detail["total_price"] = str(total_info.get("content") or "").strip()
+            pay_info = view.get("payment_info") or {}
+            detail["payment_method"] = str(pay_info.get("content") or "").strip()
+    return detail
+
+
 def parse_order_list_response(response: str | dict[str, Any]) -> dict[str, Any]:
     """Extract unpaid entry count and order cards from /api/v1/trade/bff/order_list/get."""
     obj = json.loads(response) if isinstance(response, str) else (response or {})
@@ -252,7 +378,7 @@ def parse_order_list_response(response: str | dict[str, Any]) -> dict[str, Any]:
     cards = (obj.get("data") or {}).get("data") or []
     unpay_count = 0
     unpay_title = ""
-    orders: list[dict[str, str]] = []
+    orders: list[dict[str, Any]] = []
     for item in cards:
         if not isinstance(item, dict):
             continue
@@ -266,21 +392,73 @@ def parse_order_list_response(response: str | dict[str, Any]) -> dict[str, Any]:
             continue
         else:
             item_data = item.get("item_data") or {}
-            oid = str(item_data.get("main_order_id") or item_data.get("order_id") or view.get("combo_id") or item_data.get("item_id") or view.get("order_id") or "")
+            shop_cards = view.get("shop_order_card_infos")
+            created_at = str(view.get("order_create_time_text") or "").strip()
+            combo_id = str(view.get("combo_id") or "").strip()
+            if isinstance(shop_cards, list) and shop_cards:
+                for sc in shop_cards:
+                    if not isinstance(sc, dict):
+                        continue
+                    oid = str(sc.get("main_order_id") or item_data.get("item_id") or item_data.get("main_order_id") or item_data.get("order_id") or combo_id or "")
+                    unpaid = ((sc.get("payment_info") or {}).get("unpaid_payment_info") or (view.get("payment_info") or {}).get("unpaid_payment_info") or {})
+                    price_sum = ((sc.get("price_info") or {}).get("price_summary") or (view.get("price_info") or {}).get("price_summary") or {})
+                    status_info = sc.get("order_status_info") or view.get("order_status_info") or {}
+                    sku_items = _extract_sku_items(sc.get("sku_card_infos"))
+                    remaining_desc = str(((sc.get("quantity_info") or {}).get("remaining_sku_desc")) or "").strip()
+                    disc_parts = [_join_elements_text(d) for d in ((sc.get("discount_info") or {}).get("discount_text") or [])]
+                    discount_text = " ".join(p for p in disc_parts if p).strip()
+                    title = sku_items[0]["name"] if sku_items else str(view.get("title") or view.get("product_name") or item_data.get("title") or "-")
+                    if remaining_desc and title != "-":
+                        title = f"{title} ({remaining_desc})"
+                    status = _clean_order_status(
+                        status_info.get("order_status_title") or view.get("status_text") or view.get("order_status") or item_data.get("status"),
+                        has_unpaid=bool(unpaid),
+                    )
+                    price = str(price_sum.get("price_format_text") or view.get("total_price") or view.get("price") or item_data.get("price") or "-")
+                    payment = str(unpaid.get("payment_method_text") or "")
+                    pay_code = str(unpaid.get("payment_code") or "")
+                    deadline = str((unpaid.get("payment_expire_info") or {}).get("time_text") or "")
+                    if oid or pay_code or title != "-":
+                        orders.append({
+                            "order_id": oid,
+                            "combo_id": combo_id,
+                            "status": status,
+                            "title": title,
+                            "price": price,
+                            "price_desc": str(price_sum.get("price_desc") or "Total belanja"),
+                            "discount_text": discount_text,
+                            "created_at": created_at or str(sc.get("payment_time") or "").strip(),
+                            "remaining_desc": remaining_desc,
+                            "items": sku_items,
+                            "payment": payment,
+                            "payment_code": pay_code,
+                            "deadline": deadline,
+                        })
+                continue
+            oid = str(item_data.get("main_order_id") or item_data.get("order_id") or combo_id or item_data.get("item_id") or view.get("order_id") or "")
             unpaid = (view.get("payment_info") or {}).get("unpaid_payment_info") or {}
             price_sum = (view.get("price_info") or {}).get("price_summary") or {}
             payment = str(unpaid.get("payment_method_text") or "")
             pay_code = str(unpaid.get("payment_code") or "")
             deadline = str((unpaid.get("payment_expire_info") or {}).get("time_text") or "")
-            status = str(view.get("status_text") or view.get("order_status") or ("Menunggu Pembayaran" if unpaid else item_data.get("status") or ctype))
+            status = _clean_order_status(
+                view.get("status_text") or view.get("order_status") or item_data.get("status"),
+                has_unpaid=bool(unpaid),
+            )
             title = str(view.get("title") or view.get("product_name") or item_data.get("title") or "-")
             price = str(price_sum.get("price_format_text") or view.get("total_price") or view.get("price") or item_data.get("price") or "-")
             if oid or pay_code or title != "-":
                 orders.append({
                     "order_id": oid,
+                    "combo_id": combo_id,
                     "status": status,
                     "title": title,
                     "price": price,
+                    "price_desc": str(price_sum.get("price_desc") or "Total belanja"),
+                    "discount_text": "",
+                    "created_at": created_at,
+                    "remaining_desc": "",
+                    "items": [],
                     "payment": payment,
                     "payment_code": pay_code,
                     "deadline": deadline,

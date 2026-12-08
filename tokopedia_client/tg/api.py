@@ -29,6 +29,10 @@ def kb(rows: list[list[tuple[str, str]]]) -> dict[str, Any]:
     }
 
 
+class FlowPurgedError(Exception):
+    """Raised silently inside a worker thread when 24h cleanup resets the chat."""
+
+
 @dataclass
 class ChatState:
     chat_id: int
@@ -39,6 +43,7 @@ class ChatState:
     wait_event: Optional[threading.Event] = None
     wait_kind: str = ""
     wait_result: Any = None
+    session_gen: int = 0
 
     def begin_wait(self, kind: str) -> threading.Event:
         ev = threading.Event()
@@ -55,6 +60,15 @@ class ChatState:
         self.wait_event = None
         self.wait_kind = ""
         return True
+
+    def force_reset_for_purge(self) -> None:
+        self.session_gen += 1
+        self.awaiting_text = ""
+        self.busy = False
+        self.temp["panel_msg_id"] = 0
+        self.temp["wizard_msg_id"] = 0
+        self.temp["panel_is_photo"] = False
+        self.resolve_wait("__PURGE__")
 
 
 class TgApi:

@@ -41,7 +41,8 @@ def _handle_callback(api: TgApi, store: SessionStore, st: ChatState, data: str, 
         return
     if st.busy:
         return
-    if data in ("menu:home", "menu:accounts", "menu:settings", "menu:login", "menu:regis"):
+    if data in ("menu:home", "menu:accounts", "menu:settings", "menu:tos", "tos:accept", "menu:login", "menu:regis"):
+        st.awaiting_text = ""
         st.temp["in_account_menu"] = False
     if data == "menu:home":
         if store.get_setting("tg_tos_accepted") != "1":

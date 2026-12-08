@@ -1,6 +1,19 @@
 # Changelog — Tokped Injector
 
-Daftar perubahan terverifikasi pada proyek client Python, antarmuka CLI, bot Telegram, dan layanan signer native untuk target `com.tokopedia.tkpd` versi `45.0.3`.
+Daftar perubahan terverifikasi pada proyek client Python, antarmuka CLI, bot Telegram, generator wilayah, dan layanan signer native Unidbg untuk target `com.tokopedia.tkpd` versi `45.0.3`.
+
+---
+
+## [2026-12-08] — Bundel Penuh Unidbg, Enrich `My Order`, Force-Purge Worker & Dokumentasi RE Lengkap
+
+### 1. Bundel `unidbg_signer/` & Generator Wilayah `alamat/` Mandiri
+- Menyertakan implementasi penuh layanan signer Java **Unidbg** (`unidbg_signer/runner/src/main/java/tkpd/*.java`, `pom.xml`, `start_signer.sh`, dependensi `jars/*.jar`, serta binary target `libs/*.so` & `libs/base.apk`) dengan resolver path portabel (`SignerPaths.java` lewat `TKPD_SIGNER_HOME` / `-Dtkpd.signer.home`) tanpa path host hardcoded.
+- Menyertakan modul generator identitas & wilayah administratif Indonesia (`alamat/ngawang_py/` + `alamat/data/regions/*.json`) langsung di dalam repositori agar `tokopedia_client/addressing.py` berjalan mandiri tanpa folder eksternal di luar repo.
+- Menambahkan `.env.example`, [docs/UNIDBG_SIGNER_GUIDE.md](docs/UNIDBG_SIGNER_GUIDE.md), dan [docs/CODE_ARCHITECTURE_AND_PROVENANCE.md](docs/CODE_ARCHITECTURE_AND_PROVENANCE.md) berisi penjabaran seluruh file/modul, asal konstanta/kunci/opcode JNI, serta panduan metodologi RE untuk verifikasi ulang.
+
+### 2. Rincian `My Order` via `order_detail/get` & Pembersihan Worker Saat Auto-Purge 24 Jam
+- **Enrichment Order Detail ([post_order.py](tokopedia_client/flows/post_order.py), [order_post.py](tokopedia_client/client/order_post.py), [menus.py](tokopedia_client/tg/menus.py), [account.py](tokopedia_client/menu/account.py)):** Menambahkan `build_order_detail_payload()`, `parse_order_detail_response()`, `fetch_order_detail()`, serta `_enrich_order_details()` untuk mengambil nama toko, daftar SKU/varian/qty, status kurir, rincian tagihan, batas batal, dan menampilkannya terformat di Telegram (`_format_order_card_lines`) maupun CLI (`_show_my_orders`).
+- **Sinkronisasi Worker & 24h Auto-Purge ([api.py](tokopedia_client/tg/api.py), [cleanup.py](tokopedia_client/tg/cleanup.py), [flows.py](tokopedia_client/tg/flows.py), [order_worker.py](tokopedia_client/tg/order_worker.py), [bot.py](tokopedia_client/tg/bot.py)):** Menambahkan `session_gen`, `force_reset_for_purge()`, `FlowPurgedError`, dan `_assert_worker_active()` agar pembersihan chat 24 jam langsung memutus dan menghentikan worker yang sedang menunggu input tanpa meninggalkan error ke user.
 
 ---
 

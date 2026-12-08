@@ -7,10 +7,12 @@ import time
 from typing import Any, Optional
 
 from ..flows import (
+    build_order_detail_payload,
     build_order_list_payload,
     build_pay_result_payload,
     build_pipo_cert_payload,
     extract_order_create_info,
+    parse_order_detail_response,
     parse_order_list_response,
     parse_pay_result_response,
     validate_order_response,
@@ -54,7 +56,50 @@ class OrderPostMixin:
             return {}
         return parse_pay_result_response(txt)
 
-    def fetch_order_list(self, tab: int = 0, page_size: int = 10, live: bool = True) -> dict[str, Any]:
+    def fetch_order_detail(self, main_order_id: str, live: bool = True) -> dict[str, Any]:
+        """Fetch full product list and payment breakdown from trade/bff/order_detail/get."""
+        if not live or not str(main_order_id or "").strip():
+            return {}
+        url = self.build_url("https://oec16-normal-alisg.tokopediax.com/api/v1/trade/bff/order_detail/get")
+        body = build_order_detail_payload(str(main_order_id))
+        rc, txt = self.dispatch("my-order", "order-detail", "POST", url, body=body, live=True, quiet=True, max_retries=1)
+        if rc != 0 or not txt:
+            return {}
+        return parse_order_detail_response(txt)
+
+    def _enrich_order_details(self, rows: list[dict[str, Any]], max_items: int = 8) -> None:
+        for row in rows[:max_items]:
+            oid = str(row.get("order_id") or "").strip()
+            if not oid:
+                continue
+            try:
+                det = self.fetch_order_detail(oid, live=True)
+            except Exception:
+                continue
+            if not det:
+                continue
+            if det.get("status") and det["status"] != "-":
+                row["status"] = det["status"]
+            if det.get("items"):
+                row["items"] = det["items"]
+            if det.get("shop_name"):
+                row["shop_name"] = det["shop_name"]
+            if det.get("bill_items"):
+                row["bill_items"] = det["bill_items"]
+            if det.get("total_title"):
+                row["price_desc"] = det["total_title"]
+            if det.get("total_price"):
+                row["price"] = det["total_price"]
+            if det.get("payment_method") and not row.get("payment"):
+                row["payment"] = det["payment_method"]
+            if det.get("created_at"):
+                row["created_at"] = det["created_at"]
+            if det.get("auto_cancel"):
+                row["auto_cancel"] = det["auto_cancel"]
+            if det.get("shipping"):
+                row["shipping"] = det["shipping"]
+
+    def fetch_order_list(self, tab: int = 0, page_size: int = 10, live: bool = True, include_details: bool = False) -> dict[str, Any]:
         """Fetch buyer My Order list from trade/bff/order_list/get (including unpay_list)."""
         url = self.build_url("https://oec16-normal-alisg.tokopediax.com/api/v1/trade/bff/order_list/get")
         body = build_order_list_payload(tab=tab, page_size=page_size)
@@ -62,11 +107,14 @@ class OrderPostMixin:
         if not live:
             return {"unpay_count": 0, "unpay_title": "", "orders": [], "unpaid_orders": []}
         res = parse_order_list_response(txt or "{}")
-        unpaid_orders: list[dict[str, str]] = []
+        unpaid_orders: list[dict[str, Any]] = []
         if res.get("unpay_count"):
             ubody = build_order_list_payload(page_size=page_size, scene="unpay_list")
             _rc2, utxt = self.dispatch("my-order", "unpay-list", "POST", url, body=ubody, live=live, quiet=True, max_retries=1)
             unpaid_orders = parse_order_list_response(utxt or "{}").get("orders") or []
+        if include_details:
+            self._enrich_order_details(unpaid_orders)
+            self._enrich_order_details(res.get("orders") or [])
         res["unpaid_orders"] = unpaid_orders
         return res
 

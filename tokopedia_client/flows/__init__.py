@@ -41,12 +41,14 @@ from .order_create import (
     validate_order_response,
 )
 from .post_order import (
+    build_order_detail_payload,
     build_order_list_payload,
     build_pay_result_payload,
     build_pipo_cert_payload,
     extract_bill_client_ip,
     extract_order_create_info,
     extract_pay_auth_context,
+    parse_order_detail_response,
     parse_order_list_response,
     parse_pay_result_response,
     sync_risk_browser_ip,
@@ -78,6 +80,7 @@ __all__ = [
     "extract_payment_methods", "extract_bill_client_ip", "sync_risk_browser_ip", "validate_order_response",
     "build_pipo_cert_payload", "extract_order_create_info", "build_pay_result_payload",
     "parse_pay_result_response", "build_order_list_payload", "parse_order_list_response",
+    "build_order_detail_payload", "parse_order_detail_response",
     "extract_vouchers", "format_voucher_grid_2x2",
     "DEFAULT_REGIS_VOUCHER_TYPE_ID", "DEFAULT_REGIS_VOUCHER_TYPE_IDS", "build_claim_incentive_payload",
     "build_seasonal_gameplay_landing_payload", "build_seasonal_gameplay_claim_visit_payload",

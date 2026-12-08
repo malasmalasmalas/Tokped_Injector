@@ -223,31 +223,83 @@ def show_account_detail(api: TgApi, store: SessionStore, st: ChatState, sess_nam
     st.temp["panel_msg_id"] = api.edit(st.chat_id, msg_id, text, buttons) if msg_id else api.send(st.chat_id, text, buttons)
 
 
+def _format_order_card_lines(idx: int, item: dict[str, Any]) -> list[str]:
+    status = str(item.get("status") or "-").strip()
+    oid = str(item.get("order_id") or "-").strip()
+    block = [f"{idx}. #{oid} | {status}"]
+    if item.get("shop_name"):
+        block.append(f"   Toko     : {item['shop_name']}")
+    if item.get("created_at"):
+        block.append(f"   Tanggal  : {item['created_at']}")
+    if item.get("shipping"):
+        block.append(f"   Kirim    : {item['shipping']}")
+    sku_items = item.get("items") or []
+    if sku_items:
+        block.append("   Produk   :")
+        for sku in sku_items:
+            name = str(sku.get("name") or "-").strip()
+            var = str(sku.get("variant") or "").strip()
+            qty = str(sku.get("qty") or "").strip()
+            sprice = str(sku.get("price") or "").strip()
+            part = f"   • {name}"
+            if var and var.lower() != "default":
+                part += f" ({var})"
+            if qty:
+                part += f" x{qty}" if qty.isdigit() else f" ({qty})"
+            if sprice:
+                part += f" — {sprice}"
+            block.append(part)
+        if item.get("remaining_desc") and len(sku_items) == 1:
+            block.append(f"   • {item['remaining_desc']}")
+    elif item.get("title") and item["title"] != "-":
+        block.append(f"   Produk   : {item['title']}")
+    bill_items = item.get("bill_items") or []
+    if bill_items:
+        block.append("   Rincian  :")
+        for bi in bill_items:
+            block.append(f"   • {bi.get('label') or '-'} : {bi.get('value') or '-'}")
+    if item.get("payment"):
+        block.append(f"   Bayar    : {item['payment']}")
+    if item.get("payment_code"):
+        block.append(f"   Kode     : {item['payment_code']}")
+    if item.get("deadline") or item.get("auto_cancel"):
+        block.append(f"   Batas    : {item.get('deadline') or item.get('auto_cancel')}")
+    total_lbl = str(item.get("price_desc") or "Total Akhir").strip()
+    total_val = str(item.get("price") or "-").strip()
+    if item.get("discount_text"):
+        total_val = f"{total_val} ({item['discount_text']})"
+    block.append(f"   {total_lbl} : {total_val}")
+    return block
+
+
 def show_my_orders(api: TgApi, store: SessionStore, st: ChatState, msg_id: int = 0) -> None:
     client = TokopediaClient(store, st.active_sess)
-    res = client.fetch_order_list(live=True)
+    res = client.fetch_order_list(live=True, include_details=True)
     email = client.cfg.get("email") or st.active_sess
     lines = [f"<b>📦 MY ORDER: {esc(email)}</b>"]
     unpaid = res.get("unpaid_orders") or []
     orders = res.get("orders") or []
     if unpaid:
         cards: list[str] = []
-        for i, item in enumerate(unpaid[:10], 1):
-            block = [
-                f"{i}. Order   : {item.get('order_id') or '-'}",
-                f"   Payment : {item.get('payment') or '-'}",
-                f"   Kode    : {item.get('payment_code') or '-'}",
-                f"   Nominal : {item.get('price') or '-'}",
-            ]
-            if item.get("deadline"):
-                block.append(f"   Batas   : {item['deadline']}")
-            cards.append("\n".join(block))
+        for i, item in enumerate(unpaid[:8], 1):
+            cards.append("\n".join(_format_order_card_lines(i, item)))
         lines.append(f"<b>⏳ Menunggu Pembayaran ({len(unpaid)})</b>\n<pre>{esc((chr(10) * 2).join(cards))}</pre>")
     elif res.get("unpay_count"):
         lines.append(f"• {esc(res.get('unpay_title') or 'Menunggu pembayaran')}: <b>{res['unpay_count']}</b> order")
     if orders:
-        o_rows = [f"{i}. [{item['status']}] {item['title']} | {item['price']} | {item['order_id'] or '-'}" for i, item in enumerate(orders[:10], 1)]
-        lines.append(f"<b>🧾 Riwayat Order ({len(orders)})</b>\n<pre>{esc(chr(10).join(o_rows))}</pre>")
+        o_cards: list[str] = []
+        base_len = len("\n".join(lines)) + 64
+        shown = 0
+        for i, item in enumerate(orders[:8], 1):
+            card_txt = "\n".join(_format_order_card_lines(i, item))
+            if o_cards and base_len + len(esc(card_txt)) > 3750:
+                break
+            o_cards.append(card_txt)
+            base_len += len(esc(card_txt)) + 2
+            shown += 1
+        lines.append(f"<b>🧾 Riwayat Order ({len(orders)})</b>\n<pre>{esc((chr(10) * 2).join(o_cards))}</pre>")
+        if shown < len(orders):
+            lines.append(f"<i>+{len(orders) - shown} order lainnya dipersingkat agar muat batas pesan Telegram.</i>")
     if not unpaid and not orders:
         last = (client.cfg.get("checkout_context") or {}).get("last_order_info") or {}
         if last.get("order_id"):

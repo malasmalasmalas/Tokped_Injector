@@ -9,7 +9,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-_ADDRESS_ROOT = Path(__file__).resolve().parents[2] / "alamat"
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_ADDRESS_ROOT = _REPO_ROOT / "alamat" if (_REPO_ROOT / "alamat").is_dir() else _REPO_ROOT.parent / "alamat"
 if str(_ADDRESS_ROOT) not in sys.path:
     sys.path.insert(0, str(_ADDRESS_ROOT))
 

@@ -10,3 +10,9 @@ __pycache__/
 *.log
 .pytest_cache/
 .env
+.tkpd_secret.key
+db_users/
+unidbg_signer/data/
+unidbg_signer/oecdata/
+unidbg_signer/runner/target/
+unidbg_signer/libs/*.log

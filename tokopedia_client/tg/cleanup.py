@@ -94,8 +94,6 @@ class ChatCleanupTracker:
         purged = 0
         for cid in pending_list:
             st = states.get(cid)
-            if st is not None and (st.busy or st.wait_event is not None or bool(st.awaiting_text)):
-                continue
             with self._lock:
                 msg_ids = list(self._state["chats"].get(str(cid)) or [])
             if st is not None:
@@ -103,9 +101,7 @@ class ChatCleanupTracker:
                     extra = int(st.temp.get(extra_key) or 0)
                     if extra > 0 and extra not in msg_ids:
                         msg_ids.append(extra)
-                st.temp["panel_msg_id"] = 0
-                st.temp["wizard_msg_id"] = 0
-                st.temp["panel_is_photo"] = False
+                st.force_reset_for_purge()
             if msg_ids:
                 api.delete_msgs(cid, msg_ids)
             with self._lock:

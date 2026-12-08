@@ -1,0 +1,24 @@
+{
+  "identity": {
+    "gender": "random",
+    "word_count": 2,
+    "altercase": false,
+    "username_min_length": 6,
+    "username_max_length": 16,
+    "username_allow_dots": true
+  },
+  "region_lock": {
+    "provinsi": "",
+    "kota": "",
+    "kecamatan": "",
+    "desa": ""
+  },
+  "address_format": {
+    "include_admin_region": true,
+    "include_patokan": true,
+    "include_courier_instruction": true,
+    "enable_custom_code": false,
+    "custom_code": "",
+    "custom_code_position": "end"
+  }
+}

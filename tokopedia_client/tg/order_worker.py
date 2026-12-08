@@ -6,8 +6,8 @@ from typing import Any, Optional
 
 from ..client import FlowStepError, TokopediaClient
 from ..storage import SessionStore
-from .api import ChatState, TgApi, esc, is_proxy_error, mask_user_error
-from .flows import _panel, ensure_tg_address
+from .api import ChatState, FlowPurgedError, TgApi, esc, is_proxy_error, mask_user_error
+from .flows import _assert_worker_active, _panel, ensure_tg_address
 from .menus import show_account_detail
 
 
@@ -22,9 +22,13 @@ def _ask_order_step(
     text: str,
     buttons: list[list[tuple[str, str]]],
 ) -> Any:
+    _assert_worker_active(st)
     ev = st.begin_wait(kind)
     _panel(api, st, text, buttons)
     ev.wait()
+    if st.wait_result == "__PURGE__":
+        raise FlowPurgedError()
+    _assert_worker_active(st)
     return st.wait_result
 
 

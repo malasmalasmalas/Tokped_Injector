@@ -2,8 +2,10 @@
 
 Client Python modular dan antarmuka CLI / Telegram Bot untuk alur perangkat, autentikasi, pemantauan akun, klaim voucher, dan checkout (`com.tokopedia.tkpd` versi `45.0.3`, `versionCode=320450003`, `aid=573733`, `lc_id=608303368`).
 
+- Penjabaran seluruh modul, asal konstanta & metodologi RE: [docs/CODE_ARCHITECTURE_AND_PROVENANCE.md](docs/CODE_ARCHITECTURE_AND_PROVENANCE.md)
+- Panduan lengkap layanan Unidbg native signer: [docs/UNIDBG_SIGNER_GUIDE.md](docs/UNIDBG_SIGNER_GUIDE.md)
 - Analisa teknis native `.so` & kelas Java/Smali: [docs/NATIVE_AND_JAVA_ANALYSIS.md](docs/NATIVE_AND_JAVA_ANALYSIS.md)
-- Daftar perubahan lengkap: [changelog.md](changelog.md)
+- Daftar perubahan terverifikasi: [changelog.md](changelog.md)
 
 ---
 
@@ -16,11 +18,20 @@ Seluruh kode berada mandiri di dalam repositori ini (`<= 300` baris per file `.p
 ├── tokopedia_cli.py            # Entrypoint menu CLI interaktif & subcommand
 ├── tokopedia_tg.py             # Entrypoint Telegram Bot (long-polling + multi-user DB)
 ├── requirements.txt            # Dependensi runtime Python
+├── .env.example                # Contoh variabel environment (bot & signer)
 ├── README.md                   # Dokumentasi arsitektur, alur, header/body, dan signer
 ├── changelog.md                # Catatan perubahan terverifikasi
 ├── docs/
-│   └── NATIVE_AND_JAVA_ANALYSIS.md
+│   ├── CODE_ARCHITECTURE_AND_PROVENANCE.md  # Penjabaran semua modul, asal konstanta & cara RE
+│   ├── UNIDBG_SIGNER_GUIDE.md                 # Panduan build, API, & JNI layanan Unidbg
+│   └── NATIVE_AND_JAVA_ANALYSIS.md            # Ringkasan analisa .so & kelas Java/Smali
+├── alamat/                     # Generator identitas & data wilayah administratif Indonesia (ngawang_py)
 ├── device_db/                  # Katalog profil perangkat Android per brand (18 JSON)
+├── unidbg_signer/              # Layanan HTTP Unidbg ARMv7 + JNI hooks + .so + JAR dependensi
+│   ├── start_signer.sh         # Launcher portabel (auto-compile & jalankan SignerServer)
+│   ├── jars/                   # Dependensi JAR Unidbg 0.9.10-SNAPSHOT, Unicorn2, FastJSON2
+│   ├── libs/                   # base.apk + libmetasec_ov.so, liboecsec_ov.so, libbd-install.so, dll.
+│   └── runner/                 # Source Java SignerServer, MsSigner, OecSigner, BdInstallSigner, AndroidEnvHelper
 ├── tests/                      # Suite unit test terisolasi (unittest)
 └── tokopedia_client/
     ├── transport.py            # HTTP client (gzip/deflate, Set-Cookie merge, ProxyError)
@@ -61,7 +72,7 @@ Seluruh kode berada mandiri di dalam repositori ini (`<= 300` baris per file `.p
     │   ├── gameplay_flows.py   # flow_seasonal_gameplay, claim_incentive, fetch_vouchers
     │   ├── order_pdp.py        # inspect_pdp, add_to_cart, checkout_cart_items, buy_link
     │   ├── order_checkout.py   # pay/auth/get, bill get/render/refresh, PIPO probe, order/create
-    │   └── order_post.py       # saved_cart persistence, ensure_pipo_cert, fetch_order_list
+    │   └── order_post.py       # saved_cart persistence, ensure_pipo_cert, order_list & order_detail/get
     ├── menu/                   # Antarmuka terminal CLI interaktif
     │   ├── __init__.py         # Loop menu utama & error handling
     │   ├── ui.py               # Input/output helper & redaksi output sensitif
@@ -154,13 +165,20 @@ Layanan HTTP lokal Java Unidbg (default dikonfigurasi lewat env `TOKOPEDIA_UNIDB
 
 ## 4. Instalasi, Menjalankan & Pengujian
 
-1. **Instalasi dependensi Python (`Python 3.10+`)**:
+1. **Menjalankan Layanan Signer Unidbg (`JDK 17+`)**:
+   ```bash
+   cd unidbg_signer
+   ./start_signer.sh
+   ```
+   *(Detail kompilasi Windows/Linux & endpoint JSON tersedia di [docs/UNIDBG_SIGNER_GUIDE.md](docs/UNIDBG_SIGNER_GUIDE.md).)*
+
+2. **Instalasi dependensi Python (`Python 3.10+`)**:
    ```bash
    pip install -r requirements.txt
    ```
    *(Paket wajib: `requests`, `pycryptodome`, dan `cryptography`.)*
 
-2. **Konfigurasi environment**:
+3. **Konfigurasi environment** (lihat `.env.example`):
    ```bash
    export TOKOPEDIA_UNIDBG_URL="http://127.0.0.1:18081"
    export TOKOPEDIA_MAX_WORKERS="3"
@@ -169,14 +187,14 @@ Layanan HTTP lokal Java Unidbg (default dikonfigurasi lewat env `TOKOPEDIA_UNIDB
    export TELEGRAM_ALLOWED_IDS="<chat_id_1>,<chat_id_2>"
    ```
 
-3. **Menjalankan CLI atau Telegram Bot**:
+4. **Menjalankan CLI atau Telegram Bot**:
    ```bash
    python tokopedia_cli.py
    python tokopedia_tg.py
    ```
 
-4. **Menjalankan unit test & verifikasi batas 300 baris/file**:
+5. **Menjalankan unit test**:
    ```bash
-   python -m compileall -q .
+   python -m compileall -q tokopedia_cli.py tokopedia_tg.py tokopedia_client alamat tests
    python -m unittest discover -s tests -t . -v
    ```

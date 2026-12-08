@@ -93,7 +93,7 @@ def _show_account_detail(store: SessionStore, sess_name: str) -> str:
 
 
 def _show_my_orders(client: TokopediaClient) -> None:
-    res = client.fetch_order_list(live=True)
+    res = client.fetch_order_list(live=True, include_details=True)
     print("\n--- MY ORDER ---")
     if res.get("unpay_count"):
         print(f"  {res.get('unpay_title') or 'Menunggu pembayaran'}: {res['unpay_count']} order")
@@ -104,7 +104,16 @@ def _show_my_orders(client: TokopediaClient) -> None:
     if not orders:
         print("  Tidak ada kartu order pada tab ini.")
     for i, item in enumerate(orders, 1):
-        print(f"  {i}. [{item['status']}] {item['title']} | {item['price']} | id={item['order_id'] or '-'}")
+        print(f"  {i}. #{item['order_id'] or '-'} [{item['status']}] {item['title']} | {item['price']}")
+        for sku in item.get("items") or []:
+            var = f" ({sku['variant']})" if sku.get("variant") and sku["variant"].lower() != "default" else ""
+            qty = f" x{sku['qty']}" if str(sku.get("qty") or "").isdigit() else (f" ({sku['qty']})" if sku.get("qty") else "")
+            sp = f" — {sku['price']}" if sku.get("price") else ""
+            print(f"     • {sku['name']}{var}{qty}{sp}")
+        for bi in item.get("bill_items") or []:
+            print(f"     - {bi['label']}: {bi['value']}")
+        if item.get("payment"):
+            print(f"     Bayar: {item['payment']}")
     sys.modules[__package__]._ask("Tekan Enter untuk kembali", "")
 
 

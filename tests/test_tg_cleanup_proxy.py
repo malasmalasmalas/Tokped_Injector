@@ -48,6 +48,7 @@ class TestCleanupAndProxyMessages(unittest.TestCase):
             tracker.record(2002, 21)
 
             st_busy = ChatState(chat_id=2002, busy=True)
+            st_busy.begin_wait("otp")
             st_idle = ChatState(chat_id=1001)
             st_idle.temp["panel_msg_id"] = 15
             states = {1001: st_idle, 2002: st_busy}
@@ -56,23 +57,21 @@ class TestCleanupAndProxyMessages(unittest.TestCase):
             self.assertEqual(tracker.run_tick(api, states, now=t0 + 100), 0)
 
             purged_now = tracker.run_tick(api, states, now=t0 + PURGE_INTERVAL_SEC + 1)
-            self.assertEqual(purged_now, 1)
-            self.assertEqual(api.deleted_batches, [(1001, [11, 12, 15])])
-            self.assertEqual(len(api.sent), 1)
-            self.assertEqual(api.sent[0][0], 1001)
+            self.assertEqual(purged_now, 2)
+            self.assertEqual(api.deleted_batches[0], (1001, [11, 12, 15]))
+            self.assertEqual(api.deleted_batches[1], (2002, [21]))
+            self.assertFalse(st_busy.busy)
+            self.assertEqual(st_busy.session_gen, 1)
+            self.assertEqual(st_busy.wait_result, "__PURGE__")
+            self.assertEqual(len(api.sent), 2)
             self.assertIn("CLEAN UP DONE", api.sent[0][1])
             self.assertEqual(api.sent[0][1], CLEANUP_DONE_MSG)
-
-            # Once busy chat becomes idle, pending purge completes automatically
-            st_busy.busy = False
-            purged_later = tracker.run_tick(api, states, now=t0 + PURGE_INTERVAL_SEC + 5)
-            self.assertEqual(purged_later, 1)
-            self.assertEqual(api.deleted_batches[-1], (2002, [21]))
-            self.assertIn("CLEAN UP DONE", api.sent[-1][1])
+            self.assertEqual(api.sent[1][1], CLEANUP_DONE_MSG)
 
             # Restart reloads tracked IDs including CLEAN UP DONE message
             reloaded = ChatCleanupTracker(state_path, db_dir=db_dir, interval_sec=PURGE_INTERVAL_SEC)
             self.assertEqual(len(reloaded._state["chats"]["1001"]), 1)
+            self.assertEqual(len(reloaded._state["chats"]["2002"]), 1)
 
     def test_proxy_errors_prompt_user_to_set_own_proxy(self) -> None:
         self.assertTrue(is_proxy_error(ProxyError("bad proxy")))
@@ -132,6 +131,46 @@ class TestCleanupAndProxyMessages(unittest.TestCase):
         finally:
             tg_flows._DEVICE_SEM = orig_sem
             tg_flows._MAX_DEVICE_WORKERS = orig_max
+
+    def test_purged_worker_unblocks_and_exits_silently(self) -> None:
+        from tokopedia_client.storage import SessionStore
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "purge.db"
+            store = SessionStore(db)
+            st = ChatState(chat_id=909)
+            done = threading.Event()
+            sent_after_purge: list[str] = []
+
+            class _Api:
+                def send(self, _cid, txt, _btns=None):
+                    sent_after_purge.append(txt)
+                    return 1
+
+                def edit(self, _cid, mid, txt, _btns=None):
+                    sent_after_purge.append(txt)
+                    return mid or 1
+
+            def _worker(api, _wstore, worker_st) -> None:
+                try:
+                    tg_flows._wait_for_choice(api, worker_st, "otp", "OTP?", [[("Batal", "flow:cancel")]])
+                finally:
+                    done.set()
+
+            try:
+                tg_flows.start_worker(_Api(), store, st, _worker)
+                for _ in range(100):
+                    if st.wait_event is not None:
+                        break
+                    time.sleep(0.01)
+                self.assertIsNotNone(st.wait_event)
+                sent_after_purge.clear()
+                st.force_reset_for_purge()
+                self.assertTrue(done.wait(timeout=2))
+                self.assertEqual(sent_after_purge, [])
+                self.assertFalse(st.busy)
+            finally:
+                store.conn.close()
 
 
 if __name__ == "__main__":

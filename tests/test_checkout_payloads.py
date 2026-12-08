@@ -296,3 +296,67 @@ class CheckoutPayloadsTests(unittest.TestCase):
                 self.assertEqual(seen_ips, [("bill-get-initial", expected_eth_ip), ("order-create", expected_eth_ip)])
             finally:
                 store.conn.close()
+
+    def test_order_detail_payload_parser_and_list_enrichment(self) -> None:
+        from tokopedia_client.flows import build_order_detail_payload, parse_order_detail_response
+
+        req = json.loads(build_order_detail_payload("9001"))
+        self.assertEqual(req, {"fe_version": "2", "main_order_id": "9001", "request_type": "init_data"})
+
+        detail_resp = {
+            "code": 0,
+            "data": {"data": [
+                {"features": {"type": "ORDER_STATUS_DESC"}, "render_data": {"view_data": {"title": "Menunggu Konfirmasi"}}},
+                {"features": {"type": "ORDER_META_INFO"}, "render_data": {"view_data": {
+                    "order_info": {"main_order_id": "9001"},
+                    "info_items": [
+                        {"title": "Tanggal Pembelian", "content_infos": [{"content": {"text": "08 Des 2026"}}]},
+                        {"title": "Batas Batal", "content_infos": [{"content": {"elements": [{"text": "09 Des 2026"}]}}]},
+                    ],
+                }}},
+                {"features": {"type": "SHOP_ORDER_CARD"}, "render_data": {"view_data": {
+                    "shop_info": {"shop_name": "Toko Resmi"},
+                    "sku_card_infos": [{
+                        "sku_info": {"name": "Kabel USB-C", "sale_props_str": "1m"},
+                        "quantity_info": {"quantity_desc": "2"},
+                        "price_info": {"sku_price": {"price_format_text": "Rp25.000"}},
+                    }],
+                }}},
+                {"features": {"type": "LOGISTICS_CARD"}, "render_data": {"view_data": {
+                    "sub_items": [{"title": "Pengiriman", "content": {"elements": [{"text": "Reguler\nJNE"}]}}],
+                }}},
+                {"features": {"type": "ORDER_BILL_INFO"}, "render_data": {"view_data": {
+                    "info_items": [{"title": "Ongkir", "content": "Rp10.000"}],
+                    "total_info": {"title": "Total Belanja", "content": "Rp60.000"},
+                    "payment_info": {"content": "BCA Virtual Account"},
+                }}},
+            ]},
+        }
+        parsed = parse_order_detail_response(detail_resp)
+        self.assertEqual(parsed["order_id"], "9001")
+        self.assertEqual(parsed["status"], "Menunggu Konfirmasi")
+        self.assertEqual(parsed["shop_name"], "Toko Resmi")
+        self.assertEqual(parsed["created_at"], "08 Des 2026")
+        self.assertEqual(parsed["auto_cancel"], "09 Des 2026")
+        self.assertEqual(parsed["shipping"], "Reguler | JNE")
+        self.assertEqual(parsed["payment_method"], "BCA Virtual Account")
+        self.assertEqual(parsed["items"], [{"name": "Kabel USB-C", "variant": "1m", "qty": "2", "price": "Rp25.000"}])
+
+        list_resp = {"code": 0, "data": {"data": [{
+            "features": {"type": "ORDER_CARD"},
+            "render_data": {"view_data": {"shop_order_card_infos": [{"main_order_id": "9001"}]}},
+        }]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / "sessions.db")
+            try:
+                client = TokopediaClient(store, "orders")
+
+                def fake_dispatch(_flow: str, step: str, _m: str, _u: str, **_: object) -> tuple[int, str]:
+                    return 0, json.dumps(detail_resp if step == "order-detail" else list_resp)
+
+                client.dispatch = fake_dispatch  # type: ignore[method-assign]
+                out = client.fetch_order_list(include_details=True)
+                self.assertEqual(out["orders"][0]["shop_name"], "Toko Resmi")
+                self.assertEqual(out["orders"][0]["price"], "Rp60.000")
+            finally:
+                store.conn.close()
